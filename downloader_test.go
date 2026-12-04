@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -99,6 +100,8 @@ func TestBuildArgsKeepsURLAfterTerminator(t *testing.T) {
 	}
 	for _, want := range []string{
 		"--no-playlist",
+		"--newline",
+		"--progress-template download:" + progressMarker + "%(progress._percent_str)s",
 		"--max-filesize 500M",
 		"--no-js-runtimes --js-runtimes node",
 		"--no-plugin-dirs",
@@ -115,6 +118,23 @@ func TestBuildArgsKeepsURLAfterTerminator(t *testing.T) {
 		if !strings.Contains(audio, want) {
 			t.Errorf("missing %q in %q", want, audio)
 		}
+	}
+}
+
+func TestLastLinesSkipsProgressOutput(t *testing.T) {
+	stderr := strings.Join([]string{
+		"progress line before",
+		progressMarker + " 42.0%",
+		"ERROR: unable to download video data",
+		progressMarker + " 43.0%",
+	}, "\n")
+
+	got := lastLines(stderr, 4, errors.New("fallback"))
+	if strings.Contains(got, progressMarker) {
+		t.Fatalf("progress output leaked into error: %q", got)
+	}
+	if !strings.Contains(got, "ERROR: unable to download video data") {
+		t.Fatalf("missing real error: %q", got)
 	}
 }
 

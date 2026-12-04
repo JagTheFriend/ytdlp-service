@@ -171,7 +171,16 @@ func httpErrorHandler(c *echo.Context, err error) {
 
 	c.Response().Header().Set("Cache-Control", "no-store")
 	if c.Request().Header.Get("HX-Request") == "true" {
-		if renderErr := c.Render(code, "job", job{Status: statusError, Err: publicError(code)}); renderErr == nil {
+		view := job{Status: statusError, Err: publicError(code)}
+		templateName := "job"
+		if c.Request().Method == http.MethodGet && strings.HasPrefix(c.Request().URL.Path, "/downloads/") {
+			// A failed status poll targets the working card's inner content, so
+			// the error card has to replace the whole card out of band.
+			view.Fresh = true
+			view.OOB = true
+			templateName = "job-status"
+		}
+		if renderErr := c.Render(code, templateName, view); renderErr == nil {
 			return
 		}
 	}

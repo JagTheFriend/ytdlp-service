@@ -365,6 +365,7 @@ func (a *app) startDownload(c *echo.Context) error {
 	job := a.jobs.create(videoURL, videoID, format.Label)
 	a.log.Info("download queued", "job", job.ID, "video", videoID, "format", format.Label)
 	current := *job
+	current.Fresh = true
 
 	go func() {
 		defer a.wg.Done()
@@ -378,11 +379,29 @@ func (a *app) startDownload(c *echo.Context) error {
 func (a *app) downloadStatus(c *echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 
-	job, ok := a.jobs.snapshot(c.Param("id"))
+	current, ok := a.jobs.snapshot(c.Param("id"))
 	if !ok {
-		return a.renderError(c, http.StatusNotFound, "This download has expired. Start a new one.")
+		return a.renderStatusError(c, http.StatusNotFound, "This download has expired. Start a new one.")
 	}
-	return c.Render(http.StatusOK, "job", job)
+
+	if current.Status != statusWorking {
+		// The poller may only replace its own text while working. Moving to a
+		// final state needs to replace the whole card and stop polling.
+		current.Fresh = true
+		current.OOB = true
+	}
+	return c.Render(http.StatusOK, "job-status", current)
+}
+
+// renderStatusError returns an out-of-band error card for a status poll. The
+// regular renderError partial is for form submissions, where the card is the
+// primary target rather than a swap into the working card.
+func (a *app) renderStatusError(c *echo.Context, code int, message string) error {
+	id := c.Param("id")
+	if !validJobID(id) {
+		id = ""
+	}
+	return c.Render(code, "job-status", job{ID: id, Status: statusError, Err: message, Fresh: true, OOB: true})
 }
 
 func (a *app) downloadFile(c *echo.Context) error {

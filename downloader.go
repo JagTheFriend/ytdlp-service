@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -93,7 +94,8 @@ func buildArgs(f format, videoURL string, maxFileMB int) []string {
 	args := []string{
 		"--ignore-config",
 		"--no-playlist",
-		"--no-progress",
+		"--newline",
+		"--progress-template", "download:" + progressMarker + "%(progress._percent_str)s",
 		"--no-color",
 		"--retries", "3",
 		"--fragment-retries", "3",
@@ -168,7 +170,17 @@ func (a *app) fetch(ctx context.Context, j *job, f format) (string, string, int6
 	cmd.WaitDelay = 10 * time.Second
 
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	progress := &progressScanner{onPercent: func(percent int) {
+		a.jobs.update(j.ID, func(current *job) {
+			// Separate video and audio streams reset the counter between
+			// files; keep the highest value so the bar never jumps backwards.
+			if percent > current.Progress {
+				current.Progress = percent
+			}
+		})
+	}}
+	cmd.Stdout = progress
+	cmd.Stderr = io.MultiWriter(&stderr, progress)
 
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -231,7 +243,7 @@ func lastLines(stderr string, count int, fallback error) string {
 	out := make([]string, 0, count)
 	for i := len(lines) - 1; i >= 0 && len(out) < count; i-- {
 		line := strings.TrimSpace(lines[i])
-		if line == "" {
+		if line == "" || strings.Contains(line, progressMarker) {
 			continue
 		}
 		if len(line) > 240 {

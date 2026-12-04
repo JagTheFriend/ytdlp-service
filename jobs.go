@@ -29,8 +29,17 @@ type job struct {
 	Dir      string
 	FileName string
 	Size     string
+	Progress int
 	Created  time.Time
 	Finished time.Time
+
+	// Fresh marks the first render of a new job so only that render plays the
+	// entrance animation. Polling updates replace the card without re-animating.
+	Fresh bool
+
+	// OOB tells the job partial to replace the whole card out of band. It is set
+	// only for polling responses that move a job out of the working state.
+	OOB bool
 }
 
 // jobMetadata is written next to the finished file so completed downloads can

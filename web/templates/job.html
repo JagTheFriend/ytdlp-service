@@ -1,15 +1,33 @@
 {{define "job"}}
-<div {{if .ID}}id="job-{{.ID}}"{{end}} class="card job {{.Status}}"
-  {{if eq .Status "working"}}hx-get="/downloads/{{.ID}}" hx-trigger="load delay:1s" hx-swap="outerHTML" aria-busy="true"{{end}}>
+{{template "job-card" .}}
+{{template "job-announce" .}}
+{{end}}
+
+{{define "job-status"}}
+{{if eq .Status "working"}}
+<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+  aria-valuenow="{{.Progress}}" aria-valuetext="{{.Progress}} percent" aria-label="Download progress">
+  <span style="width: {{.Progress}}%"></span>
+</div>
+<p class="eyebrow">Download in progress</p>
+<h2>{{if gt .Progress 0}}<span class="percent">{{.Progress}}%</span> · {{end}}Preparing {{.Label}}…</h2>
+<p class="muted">yt-dlp is downloading and converting the file. Longer videos can take a minute.</p>
+{{else}}
+{{template "job-card" .}}
+{{template "job-announce" .}}
+{{end}}
+{{end}}
+
+{{define "job-card"}}
+<div id="job-{{.ID}}" class="card job {{.Status}}{{if .Fresh}} fresh{{end}}"
+  {{- if eq .Status "working"}} aria-busy="true"{{end}}
+  {{- if .OOB}} hx-swap-oob="{{if .ID}}outerHTML:#job-{{.ID}}{{else}}outerHTML:.job.working{{end}}"{{end}}>
   {{if eq .Status "working"}}
-    <div class="progress" aria-hidden="true"><span></span></div>
     <div class="loader" aria-hidden="true">
       <span></span><span></span><span></span>
     </div>
-    <div>
-      <p class="eyebrow">Download in progress</p>
-      <h2>Preparing {{.Label}}…</h2>
-      <p class="muted">yt-dlp is downloading and converting the file. Longer videos can take a minute.</p>
+    <div class="job-live" hx-get="/downloads/{{.ID}}" hx-trigger="every 1s" hx-swap="innerHTML">
+      {{template "job-status" .}}
     </div>
   {{else if eq .Status "done"}}
     <div class="done-icon" aria-hidden="true">✓</div>
@@ -30,3 +48,12 @@
 </div>
 {{end}}
 
+{{define "job-announce"}}
+{{if eq .Status "working"}}
+<p id="job-live" class="sr-only" role="status" hx-swap-oob="innerHTML:#job-live">Download started. Preparing {{.Label}}.</p>
+{{else if eq .Status "done"}}
+<p id="job-live" class="sr-only" role="status" hx-swap-oob="innerHTML:#job-live">Download ready. {{.Label}}, {{.Size}}.</p>
+{{else}}
+<p id="job-live" class="sr-only" role="status" hx-swap-oob="innerHTML:#job-live">Download failed. {{.Err}}</p>
+{{end}}
+{{end}}

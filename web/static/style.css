@@ -255,6 +255,10 @@ form > .primary {
   align-items: center;
   gap: 18px;
   padding: 20px;
+}
+
+/* Only animate a newly created card. Polling updates must not replay this. */
+.job.fresh {
   animation: rise 260ms ease both;
 }
 
@@ -311,6 +315,11 @@ form > .primary {
   overflow: hidden;
 }
 
+.job-live {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .progress {
   position: absolute;
   inset: 0 0 auto;
@@ -321,13 +330,15 @@ form > .primary {
 
 .progress span {
   position: absolute;
-  inset: 0;
+  inset: 0 auto 0 0;
+  width: 0;
   border-radius: 999px;
-  background-color: rgba(255, 179, 71, 0.14);
-  background-image: linear-gradient(90deg, transparent, var(--accent-warm) 40%, var(--accent) 60%, transparent);
-  background-size: 220% 100%;
-  background-repeat: no-repeat;
-  animation: sweep 1.8s linear infinite;
+  background: linear-gradient(90deg, var(--accent-warm), var(--accent));
+  box-shadow: 0 0 14px rgba(255, 179, 71, 0.45);
+}
+
+.percent {
+  font-variant-numeric: tabular-nums;
 }
 
 .loader {
@@ -359,11 +370,6 @@ form > .primary {
 @keyframes meter {
   from { transform: scaleY(0.3); opacity: 0.55; }
   to { transform: scaleY(1); opacity: 1; }
-}
-
-@keyframes sweep {
-  from { background-position: -120% 0; }
-  to { background-position: 220% 0; }
 }
 
 @keyframes rise {
@@ -418,12 +424,5 @@ form > .primary {
 
   .loader span:nth-child(2) {
     transform: scaleY(0.9);
-  }
-
-  .progress span {
-    animation: none;
-    width: 35%;
-    background-color: rgba(255, 179, 71, 0.6);
-    background-image: none;
   }
 }

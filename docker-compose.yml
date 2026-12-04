@@ -12,14 +12,28 @@ services:
       DOWNLOAD_DIR: /data/downloads
       FILE_TTL: "${FILE_TTL:-30m}"
       DOWNLOAD_TIMEOUT: "${DOWNLOAD_TIMEOUT:-10m}"
+      SHUTDOWN_TIMEOUT: "${SHUTDOWN_TIMEOUT:-15s}"
       MAX_FILESIZE_MB: "${MAX_FILESIZE_MB:-500}"
       MAX_CONCURRENT_DOWNLOADS: "${MAX_CONCURRENT_DOWNLOADS:-2}"
+      DOWNLOAD_RATE_LIMIT_PER_MINUTE: "${DOWNLOAD_RATE_LIMIT_PER_MINUTE:-10}"
+      DOWNLOAD_RATE_LIMIT_BURST: "${DOWNLOAD_RATE_LIMIT_BURST:-3}"
+      TRUST_PROXY_HEADERS: "${TRUST_PROXY_HEADERS:-false}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      HSTS_MAX_AGE: "${HSTS_MAX_AGE:-0}"
     volumes:
       - downloads:/data/downloads
     init: true
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   downloads:

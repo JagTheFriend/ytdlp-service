@@ -1,0 +1,32 @@
+{{define "job"}}
+<div {{if .ID}}id="job-{{.ID}}"{{end}} class="card job {{.Status}}"
+  {{if eq .Status "working"}}hx-get="/downloads/{{.ID}}" hx-trigger="load delay:1s" hx-swap="outerHTML"{{end}}>
+  {{if eq .Status "working"}}
+    <div class="cube-wrap" aria-hidden="true">
+      <div class="cube">
+        <span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+    </div>
+    <div>
+      <p class="eyebrow">Working on it</p>
+      <h2>Fetching {{.Label}}…</h2>
+      <p class="muted">yt-dlp is downloading and preparing the file. Longer videos can take a minute.</p>
+    </div>
+  {{else if eq .Status "done"}}
+    <div class="done-icon" aria-hidden="true">✓</div>
+    <div>
+      <p class="eyebrow">Ready</p>
+      <h2>{{.Label}} · {{.Size}}</h2>
+      <p class="muted">{{.FileName}}</p>
+      <a class="primary" href="/files/{{.ID}}" download>Save file</a>
+    </div>
+  {{else}}
+    <div class="error-icon" aria-hidden="true">!</div>
+    <div>
+      <p class="eyebrow">Couldn’t finish</p>
+      <h2>Download failed</h2>
+      <p class="muted error-text">{{.Err}}</p>
+    </div>
+  {{end}}
+</div>
+{{end}}

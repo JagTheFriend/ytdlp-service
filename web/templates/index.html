@@ -1,0 +1,85 @@
+{{define "index"}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Take It Offline — YouTube Downloader</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <p class="eyebrow">yt-dlp · Go · Echo · HTMX</p>
+      <h1>Take it offline.</h1>
+      <p class="lede">
+        Paste a YouTube link and grab the audio as MP3, or a video with audio as MP4.
+        Choose a resolution or let yt-dlp take the best available.
+        A small demo project — only download content you own or have permission to save.
+      </p>
+    </header>
+
+    <section class="card form-card" aria-labelledby="form-title">
+      <h2 id="form-title" class="sr-only">Download a YouTube video</h2>
+
+      <form hx-post="/downloads" hx-target="#result" hx-swap="innerHTML" hx-disable="find button">
+        <label for="url">YouTube link</label>
+        <input
+          id="url"
+          name="url"
+          type="url"
+          inputmode="url"
+          placeholder="https://www.youtube.com/watch?v=..."
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="2048"
+          required
+          autofocus>
+
+        <fieldset class="format">
+          <legend>Format</legend>
+
+          <label class="choice">
+            <input type="radio" name="mode" value="audio" checked>
+            <span><strong>Audio</strong><small>MP3, best quality</small></span>
+          </label>
+
+          <label class="choice">
+            <input type="radio" name="mode" value="video">
+            <span><strong>Video</strong><small>MP4 with audio</small></span>
+          </label>
+        </fieldset>
+
+        <div class="video-only">
+          <label for="quality">Video quality</label>
+          <select id="quality" name="quality">
+            <option value="1080">1080p</option>
+            <option value="720" selected>720p</option>
+            <option value="480">480p</option>
+            <option value="360">360p</option>
+            <option value="best">Best available</option>
+          </select>
+        </div>
+
+        <button class="primary" type="submit">
+          <span>Download</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </form>
+    </section>
+
+    <section id="result" class="result" aria-live="polite" aria-atomic="true"></section>
+
+    <p class="footnote">
+      Demo only. Respect creators and YouTube’s Terms of Service. Downloads stay on the server for a
+      short time and are then deleted automatically. YouTube may block datacenter IPs, so Docker
+      downloads can fail where a home connection works.
+    </p>
+  </main>
+</body>
+</html>
+{{end}}

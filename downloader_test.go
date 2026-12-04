@@ -101,6 +101,7 @@ func TestBuildArgsKeepsURLAfterTerminator(t *testing.T) {
 		"--no-playlist",
 		"--max-filesize 500M",
 		"--no-js-runtimes --js-runtimes node",
+		"--no-plugin-dirs",
 		"bv*[height<=720]+ba/b[height<=720]",
 		"--merge-output-format mp4",
 	} {

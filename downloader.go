@@ -100,6 +100,7 @@ func buildArgs(f format, videoURL string, maxFileMB int) []string {
 		"--socket-timeout", "15",
 		"--max-filesize", strconv.Itoa(maxFileMB) + "M",
 		"--no-js-runtimes", "--js-runtimes", "node",
+		"--no-plugin-dirs",
 		"--output", "media.%(ext)s",
 	}
 
@@ -117,7 +118,7 @@ func buildArgs(f format, videoURL string, maxFileMB int) []string {
 }
 
 func (a *app) runJob(j *job, f format) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.downloadTimeout)
+	ctx, cancel := context.WithTimeout(a.ctx, a.cfg.downloadTimeout)
 	defer cancel()
 
 	dir, file, size, err := a.fetch(ctx, j, f)
@@ -133,11 +134,16 @@ func (a *app) runJob(j *job, f format) {
 		return
 	}
 
+	fileName := "youtube-" + j.VideoID + filepath.Ext(file)
+	if err := writeJobMetadata(dir, j, file, fileName, size, finished); err != nil {
+		a.log.Warn("could not persist job metadata", "job", j.ID, "error", err)
+	}
+
 	a.jobs.update(j.ID, func(j *job) {
 		j.Status = statusDone
 		j.Dir = dir
 		j.File = file
-		j.FileName = "youtube-" + j.VideoID + filepath.Ext(file)
+		j.FileName = fileName
 		j.Size = humanBytes(size)
 		j.Finished = finished
 	})
@@ -159,11 +165,15 @@ func (a *app) fetch(ctx context.Context, j *job, f format) (string, string, int6
 
 	cmd := exec.CommandContext(ctx, a.cfg.ytdlpBin, buildArgs(f, j.URL, a.cfg.maxFileMB)...)
 	cmd.Dir = dir
+	cmd.WaitDelay = 10 * time.Second
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return "", "", 0, errors.New("The download was canceled.")
+		}
 		if ctx.Err() != nil {
 			return "", "", 0, errors.New("The download timed out. Try a lower quality or a shorter video.")
 		}

@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,21 +24,40 @@ import (
 //go:embed web
 var webFS embed.FS
 
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 30 * time.Minute
+	idleTimeout       = 2 * time.Minute
+	maxHeaderBytes    = 64 << 10
+)
+
 type config struct {
-	addr            string
-	downloadDir     string
-	fileTTL         time.Duration
-	downloadTimeout time.Duration
-	maxFileMB       int
-	maxConcurrent   int
-	ytdlpBin        string
+	addr               string
+	downloadDir        string
+	fileTTL            time.Duration
+	downloadTimeout    time.Duration
+	shutdownTimeout    time.Duration
+	maxFileMB          int
+	maxConcurrent      int
+	ytdlpBin           string
+	trustProxyHeaders  bool
+	rateLimitPerMinute int
+	rateLimitBurst     int
+	publicOrigin       string
+	hstsMaxAge         int
 }
 
 type app struct {
-	cfg  config
-	log  *slog.Logger
-	jobs *jobStore
-	sem  chan struct{}
+	cfg      config
+	log      *slog.Logger
+	jobs     *jobStore
+	sem      chan struct{}
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+	stopMu   sync.Mutex
+	stopping bool
 }
 
 func main() {
@@ -55,21 +77,44 @@ func main() {
 		logger.Error("failed to start", "error", err)
 		os.Exit(1)
 	}
+	defer server.shutdown(cfg.shutdownTimeout)
 
 	e := echo.New()
 	e.Logger = logger
 	e.Renderer = &echo.TemplateRenderer{
 		Template: template.Must(template.ParseFS(webFS, "web/templates/*.html")),
 	}
-	e.Use(middleware.RequestLogger())
+	e.IPExtractor = echo.ExtractIPDirect()
+	if cfg.trustProxyHeaders {
+		e.IPExtractor = echo.ExtractIPFromXFFHeader()
+	}
+	e.HTTPErrorHandler = httpErrorHandler
+
+	e.Use(requestID)
+	e.Use(requestLogger(logger))
 	e.Use(middleware.Recover())
 	e.Use(middleware.BodyLimit(16 << 10))
-	e.Use(middleware.Secure())
+	e.Use(middleware.SecureWithConfig(middleware.SecureConfig{
+		XSSProtection:         "0",
+		ContentTypeNosniff:    "nosniff",
+		XFrameOptions:         "DENY",
+		HSTSMaxAge:            cfg.hstsMaxAge,
+		HSTSExcludeSubdomains: true,
+		ContentSecurityPolicy: contentSecurityPolicy,
+		ReferrerPolicy:        "no-referrer",
+	}))
+	e.Use(securityHeaders)
 
 	e.StaticFS("/static", echo.MustSubFS(webFS, "web/static"))
 	e.GET("/", server.index)
 	e.GET("/healthz", func(c *echo.Context) error { return c.String(http.StatusOK, "ok") })
-	e.POST("/downloads", server.startDownload)
+	e.GET("/readyz", server.ready)
+
+	postMiddleware := []echo.MiddlewareFunc{server.sameOrigin}
+	if cfg.rateLimitPerMinute > 0 {
+		postMiddleware = append(postMiddleware, server.downloadRateLimiter())
+	}
+	e.POST("/downloads", server.startDownload, postMiddleware...)
 	e.GET("/downloads/:id", server.downloadStatus)
 	e.GET("/files/:id", server.downloadFile)
 
@@ -77,34 +122,92 @@ func main() {
 		Address:         cfg.addr,
 		HideBanner:      true,
 		HidePort:        true,
-		GracefulTimeout: 10 * time.Second,
+		GracefulTimeout: cfg.shutdownTimeout,
 		BeforeServeFunc: func(s *http.Server) error {
-			s.ReadHeaderTimeout = 10 * time.Second
+			s.ReadHeaderTimeout = readHeaderTimeout
+			s.ReadTimeout = readTimeout
+			s.WriteTimeout = writeTimeout
+			s.IdleTimeout = idleTimeout
+			s.MaxHeaderBytes = maxHeaderBytes
 			return nil
 		},
 	}
 
-	logger.Info("server starting", "address", cfg.addr)
+	logger.Info("server starting",
+		"address", cfg.addr,
+		"download_dir", cfg.downloadDir,
+		"trust_proxy_headers", cfg.trustProxyHeaders,
+		"rate_limit_per_minute", cfg.rateLimitPerMinute,
+		"max_concurrent_downloads", cfg.maxConcurrent,
+	)
 	if err := start.Start(ctx, e); err != nil && ctx.Err() == nil {
 		logger.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func newApp(cfg config, logger *slog.Logger, ctx context.Context) (*app, error) {
+func newApp(cfg config, logger *slog.Logger, parent context.Context) (*app, error) {
+	if _, err := exec.LookPath(cfg.ytdlpBin); err != nil {
+		return nil, fmt.Errorf("yt-dlp executable %q not found: %w", cfg.ytdlpBin, err)
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return nil, errors.New("ffmpeg executable not found in PATH")
+	}
 	if err := os.MkdirAll(cfg.downloadDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create download directory: %w", err)
 	}
-	purgeStaleDownloads(cfg.downloadDir)
-
-	a := &app{
-		cfg:  cfg,
-		log:  logger,
-		jobs: newJobStore(cfg.fileTTL),
-		sem:  make(chan struct{}, cfg.maxConcurrent),
+	if err := checkWritable(cfg.downloadDir); err != nil {
+		return nil, err
 	}
+
+	ctx, cancel := context.WithCancel(parent)
+	a := &app{
+		cfg:    cfg,
+		log:    logger,
+		jobs:   newJobStore(cfg.fileTTL),
+		sem:    make(chan struct{}, cfg.maxConcurrent),
+		ctx:    ctx,
+		cancel: cancel,
+	}
+	a.jobs.restore(cfg.downloadDir)
 	go a.jobs.cleanup(ctx)
 	return a, nil
+}
+
+func checkWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".ready-*")
+	if err != nil {
+		return fmt.Errorf("download directory is not writable: %w", err)
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return fmt.Errorf("download directory is not writable: %w", err)
+	}
+	if err := os.Remove(name); err != nil {
+		return fmt.Errorf("download directory is not writable: %w", err)
+	}
+	return nil
+}
+
+func (a *app) shutdown(timeout time.Duration) {
+	a.stopMu.Lock()
+	a.stopping = true
+	a.stopMu.Unlock()
+
+	a.cancel()
+
+	done := make(chan struct{})
+	go func() {
+		a.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		a.log.Warn("shutdown timed out waiting for active downloads")
+	}
 }
 
 func loadConfig() (config, error) {
@@ -113,14 +216,17 @@ func loadConfig() (config, error) {
 		return config{}, errors.New("PORT must be a number between 1 and 65535")
 	}
 
-	ttl, err := time.ParseDuration(envOr("FILE_TTL", "30m"))
-	if err != nil || ttl <= 0 {
-		return config{}, errors.New("FILE_TTL must be a positive duration (for example 30m)")
+	ttl, err := envDuration("FILE_TTL", "30m")
+	if err != nil {
+		return config{}, err
 	}
-
-	timeout, err := time.ParseDuration(envOr("DOWNLOAD_TIMEOUT", "10m"))
-	if err != nil || timeout <= 0 {
-		return config{}, errors.New("DOWNLOAD_TIMEOUT must be a positive duration (for example 10m)")
+	timeout, err := envDuration("DOWNLOAD_TIMEOUT", "10m")
+	if err != nil {
+		return config{}, err
+	}
+	shutdown, err := envDuration("SHUTDOWN_TIMEOUT", "15s")
+	if err != nil {
+		return config{}, err
 	}
 
 	maxFileMB, err := envInt("MAX_FILESIZE_MB", 500)
@@ -133,14 +239,45 @@ func loadConfig() (config, error) {
 		return config{}, errors.New("MAX_CONCURRENT_DOWNLOADS must be at least 1")
 	}
 
+	trustProxy, err := envBool("TRUST_PROXY_HEADERS", false)
+	if err != nil {
+		return config{}, err
+	}
+
+	rateLimit, err := envInt("DOWNLOAD_RATE_LIMIT_PER_MINUTE", 10)
+	if err != nil || rateLimit < 0 {
+		return config{}, errors.New("DOWNLOAD_RATE_LIMIT_PER_MINUTE must be zero or a positive integer")
+	}
+
+	burst, err := envInt("DOWNLOAD_RATE_LIMIT_BURST", 3)
+	if err != nil || burst < 1 {
+		return config{}, errors.New("DOWNLOAD_RATE_LIMIT_BURST must be at least 1")
+	}
+
+	hstsMaxAge, err := envInt("HSTS_MAX_AGE", 0)
+	if err != nil || hstsMaxAge < 0 {
+		return config{}, errors.New("HSTS_MAX_AGE must be zero or a positive number of seconds")
+	}
+
+	publicOrigin, err := parsePublicOrigin(os.Getenv("PUBLIC_ORIGIN"))
+	if err != nil {
+		return config{}, err
+	}
+
 	return config{
-		addr:            ":" + strconv.Itoa(port),
-		downloadDir:     envOr("DOWNLOAD_DIR", "./downloads"),
-		fileTTL:         ttl,
-		downloadTimeout: timeout,
-		maxFileMB:       maxFileMB,
-		maxConcurrent:   maxConcurrent,
-		ytdlpBin:        envOr("YTDLP_BIN", "yt-dlp"),
+		addr:               ":" + strconv.Itoa(port),
+		downloadDir:        envOr("DOWNLOAD_DIR", "./downloads"),
+		fileTTL:            ttl,
+		downloadTimeout:    timeout,
+		shutdownTimeout:    shutdown,
+		maxFileMB:          maxFileMB,
+		maxConcurrent:      maxConcurrent,
+		ytdlpBin:           envOr("YTDLP_BIN", "yt-dlp"),
+		trustProxyHeaders:  trustProxy,
+		rateLimitPerMinute: rateLimit,
+		rateLimitBurst:     burst,
+		publicOrigin:       publicOrigin,
+		hstsMaxAge:         hstsMaxAge,
 	}, nil
 }
 
@@ -159,9 +296,42 @@ func envInt(key string, fallback int) (int, error) {
 	return strconv.Atoi(value)
 }
 
+func envBool(key string, fallback bool) (bool, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false", key)
+	}
+	return parsed, nil
+}
+
+func envDuration(key, fallback string) (time.Duration, error) {
+	value, err := time.ParseDuration(envOr(key, fallback))
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration (for example 30m)", key)
+	}
+	return value, nil
+}
+
 func (a *app) index(c *echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 	return c.Render(http.StatusOK, "index", nil)
+}
+
+func (a *app) ready(c *echo.Context) error {
+	if _, err := os.Stat(a.cfg.downloadDir); err != nil {
+		return c.String(http.StatusServiceUnavailable, "not ready")
+	}
+	if _, err := exec.LookPath(a.cfg.ytdlpBin); err != nil {
+		return c.String(http.StatusServiceUnavailable, "not ready")
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return c.String(http.StatusServiceUnavailable, "not ready")
+	}
+	return c.String(http.StatusOK, "ok")
 }
 
 func (a *app) startDownload(c *echo.Context) error {
@@ -183,11 +353,21 @@ func (a *app) startDownload(c *echo.Context) error {
 		return a.renderError(c, http.StatusTooManyRequests, "The server is busy downloading other videos. Try again in a moment.")
 	}
 
+	a.stopMu.Lock()
+	if a.stopping {
+		a.stopMu.Unlock()
+		<-a.sem
+		return a.renderError(c, http.StatusServiceUnavailable, "The server is shutting down. Try again shortly.")
+	}
+	a.wg.Add(1)
+	a.stopMu.Unlock()
+
 	job := a.jobs.create(videoURL, videoID, format.Label)
 	a.log.Info("download queued", "job", job.ID, "video", videoID, "format", format.Label)
 	current := *job
 
 	go func() {
+		defer a.wg.Done()
 		defer func() { <-a.sem }()
 		a.runJob(job, format)
 	}()
@@ -212,7 +392,8 @@ func (a *app) downloadFile(c *echo.Context) error {
 	}
 
 	c.Response().Header().Set("Cache-Control", "private, no-store")
-	c.Response().Header().Set("Content-Disposition", `attachment; filename="`+job.FileName+`"`)
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": job.FileName})
+	c.Response().Header().Set("Content-Disposition", disposition)
 	http.ServeFile(c.Response(), c.Request(), job.File)
 	return nil
 }

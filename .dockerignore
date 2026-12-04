@@ -4,6 +4,8 @@
 downloads
 *.md
 *_test.go
+*.exe
+*.test
 docker-compose.yml
 Dockerfile
 .dockerignore

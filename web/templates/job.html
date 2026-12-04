@@ -1,16 +1,15 @@
 {{define "job"}}
 <div {{if .ID}}id="job-{{.ID}}"{{end}} class="card job {{.Status}}"
-  {{if eq .Status "working"}}hx-get="/downloads/{{.ID}}" hx-trigger="load delay:1s" hx-swap="outerHTML"{{end}}>
+  {{if eq .Status "working"}}hx-get="/downloads/{{.ID}}" hx-trigger="load delay:1s" hx-swap="outerHTML" aria-busy="true"{{end}}>
   {{if eq .Status "working"}}
-    <div class="cube-wrap" aria-hidden="true">
-      <div class="cube">
-        <span></span><span></span><span></span><span></span><span></span><span></span>
-      </div>
+    <div class="progress" aria-hidden="true"><span></span></div>
+    <div class="loader" aria-hidden="true">
+      <span></span><span></span><span></span>
     </div>
     <div>
-      <p class="eyebrow">Working on it</p>
-      <h2>Fetching {{.Label}}…</h2>
-      <p class="muted">yt-dlp is downloading and preparing the file. Longer videos can take a minute.</p>
+      <p class="eyebrow">Download in progress</p>
+      <h2>Preparing {{.Label}}…</h2>
+      <p class="muted">yt-dlp is downloading and converting the file. Longer videos can take a minute.</p>
     </div>
   {{else if eq .Status "done"}}
     <div class="done-icon" aria-hidden="true">✓</div>
@@ -30,3 +29,4 @@
   {{end}}
 </div>
 {{end}}
+

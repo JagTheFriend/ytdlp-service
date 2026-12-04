@@ -1,8 +1,9 @@
-# Take It Offline
+# ytdlp-service
 
-A YouTube downloader demo built with **Go**, **Echo v5**, and **HTMX 4**.
-Paste a link, pick MP3 audio or an MP4 with audio, and watch a tiny 3D cube spin
-while the server runs `yt-dlp`.
+A self-hosted media download service built with **Go**, **Echo v5**, and
+**HTMX 4**. Paste a YouTube link, choose MP3 audio or an MP4 with audio, and the
+server runs `yt-dlp` in the background while the page polls for status. The web
+UI is titled **Take It Offline**.
 
 > **Use responsibly.** Downloading content you do not own or have permission to
 > save may violate YouTube's Terms of Service and copyright law. This project
@@ -40,6 +41,8 @@ Startup fails fast with a clear error if yt-dlp or ffmpeg is missing. On Windows
 ## Run locally
 
 ```sh
+git clone https://github.com/YOUR-USERNAME/ytdlp-service.git
+cd ytdlp-service
 go mod download
 go run .
 ```

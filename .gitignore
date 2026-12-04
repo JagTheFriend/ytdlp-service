@@ -1,0 +1,21 @@
+# Local environment
+.env
+
+# Download output and runtime artifacts exposed by bugs
+downloads/
+*.part
+*.ytdl
+
+# Build output
+yt-video-downloader
+yt-video-downloader.exe
+/bin/
+*.test
+*.out
+coverage.*
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

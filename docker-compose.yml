@@ -1,0 +1,25 @@
+name: yt-video-downloader
+
+services:
+  app:
+    build:
+      context: .
+    image: yt-video-downloader:latest
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      DOWNLOAD_DIR: /data/downloads
+      FILE_TTL: "${FILE_TTL:-30m}"
+      DOWNLOAD_TIMEOUT: "${DOWNLOAD_TIMEOUT:-10m}"
+      MAX_FILESIZE_MB: "${MAX_FILESIZE_MB:-500}"
+      MAX_CONCURRENT_DOWNLOADS: "${MAX_CONCURRENT_DOWNLOADS:-2}"
+    volumes:
+      - downloads:/data/downloads
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  downloads:

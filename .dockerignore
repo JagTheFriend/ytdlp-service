@@ -1,0 +1,11 @@
+.git
+.gitignore
+.env
+downloads
+*.md
+*_test.go
+docker-compose.yml
+Dockerfile
+.dockerignore
+.idea
+.vscode

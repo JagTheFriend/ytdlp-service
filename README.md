@@ -68,22 +68,49 @@ The image bundles yt-dlp, ffmpeg, and Node.js, runs as an unprivileged user, and
 includes a `/readyz` healthcheck.
 
 ```sh
-copy .env.example .env   # Windows
-# cp .env.example .env   # macOS / Linux
-docker compose up --build
-```
-
-Open <http://localhost:8080> (or the host `PORT` from `.env`). Compose maps the
-host port to container port `8080`, stores downloads in the `downloads` volume,
-drops all Linux capabilities, rotates container logs, and sends SIGTERM with a
-30-second grace period.
-
-Without Compose:
-
-```sh
 docker build -t yt-video-downloader .
 docker run --rm --init -p 8080:8080 -v ytdl-downloads:/data/downloads yt-video-downloader
 ```
+
+Open <http://localhost:8080>.
+
+The checked-in `docker-compose.yml` targets reverse-proxy deployments such as
+Dokploy: it uses `expose: 8080` instead of publishing a host port. To run it
+locally instead, add a temporary mapping to the `app` service:
+
+```yaml
+    ports:
+      - "8080:8080"
+```
+
+The Compose file stores downloads in the `downloads` volume, drops all Linux
+capabilities, rotates container logs, and sends SIGTERM with a 30-second grace
+period.
+
+## Deploy on Dokploy
+
+The included Compose file works with Dokploy's Docker Compose service type.
+
+1. Push the repository to a Git provider and create a **Docker Compose** service
+   in Dokploy using `docker-compose.yml`.
+2. In the **Environment** tab, add the variables from `.env.example`. Dokploy
+   writes them to a `.env` file next to the Compose file, which the `${...}`
+   references pick up. At minimum set:
+   - `PUBLIC_ORIGIN=https://yt.iotkiit.in`
+   - `TRUST_PROXY_HEADERS=true`
+   - `HSTS_MAX_AGE=31536000`
+3. Create the DNS `A`/`AAAA` record for the domain, then in **Domains** add
+   `yt.iotkiit.in`, select service `app`, container port `8080`, and enable
+   HTTPS. Use **Preview Compose** to confirm the generated Traefik labels.
+4. Deploy. For Compose services, every domain change requires a redeploy.
+5. Confirm `https://yt.iotkiit.in/readyz` returns `ok`.
+
+Dokploy terminates TLS at Traefik and appends `X-Forwarded-For`, so
+`TRUST_PROXY_HEADERS=true` and an `https://` `PUBLIC_ORIGIN` are required. The
+named `downloads` volume persists finished files across deployments. Keep
+`MAX_CONCURRENT_DOWNLOADS` sized for the VPS; ten concurrent ffmpeg merges can
+exhaust a small instance. Add authentication at the proxy for anything beyond
+a private audience.
 
 ## Production checklist
 
@@ -115,7 +142,7 @@ Before exposing it:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `8080` | HTTP port inside the container; Compose uses it as the host port. |
+| `PORT` | `8080` | HTTP port inside the container; Dokploy routes to it via the domain's container port. |
 | `DOWNLOAD_DIR` | `./downloads` | Directory for in-progress and finished files. |
 | `FILE_TTL` | `30m` | How long a finished download remains available. |
 | `DOWNLOAD_TIMEOUT` | `10m` | Maximum runtime for one yt-dlp job. |

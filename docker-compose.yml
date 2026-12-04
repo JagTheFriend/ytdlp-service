@@ -5,8 +5,11 @@ services:
     build:
       context: .
     image: yt-video-downloader:latest
-    ports:
-      - "${PORT:-8080}:8080"
+    # Dokploy routes through its Traefik proxy, so the port stays on the
+    # container network. For plain local Compose, use the docker run example in
+    # the README or add a temporary ports mapping here.
+    expose:
+      - "8080"
     environment:
       PORT: "8080"
       DOWNLOAD_DIR: /data/downloads
